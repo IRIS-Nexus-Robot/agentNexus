@@ -1,0 +1,26 @@
+# Environnement
+.env
+*.env
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+env/
+
+# Données générées
+data/chroma/
+data/epf.db
+
+# Documents uploadés (à versionner manuellement si nécessaire)
+data/documents/
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
