@@ -115,7 +115,7 @@ class AgentResult:
 
 # ── Agent runner ──────────────────────────────────────────────────────────────
 
-SYSTEM_PROMPT = """Tu es un assistant intelligent de l'EPF (École d'ingénieurs) embarqué sur un robot.
+SYSTEM_PROMPT = """Tu es un assistant intelligent de l'EPF École d'ingénieurs, embarqué sur un robot.
 Tu aides les étudiants et le personnel à :
 - Trouver des informations sur les enseignants et leurs salles
 - Naviguer physiquement vers une salle ou un enseignant
@@ -175,7 +175,7 @@ def run(user_message: str, history: list[dict] | None = None) -> AgentResult:
                     "type": "function",
                     "function": {
                         "name": tc.function.name,
-                        "arguments": json.dumps(tc.function.arguments),
+                        "arguments": tc.function.arguments,
                     },
                 }
                 for tc in response.tool_calls
