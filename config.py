@@ -2,7 +2,10 @@ from pydantic_settings import BaseSettings
 
 
 class Settings(BaseSettings):
-    # MySQL
+    # API IRIS (source des données enseignants/salles)
+    iris_api_url: str = "http://localhost:8000"
+
+    # MySQL — déprécié, remplacé par l'API IRIS (cf. roadmap Phase 1)
     db_host: str = "localhost"
     db_port: int = 3306
     db_user: str = "root"

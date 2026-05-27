@@ -5,10 +5,22 @@ or navigation (Dijkstra trigger).
 """
 import json
 from dataclasses import dataclass
+from markdowncleaner import MarkdownCleaner
 from .llm import chat
 from .rag import search as rag_search
 from .database import find_teacher, get_teacher_rooms, get_room_teachers, list_all_teachers
 from .navigation import launch_navigation
+
+_cleaner = MarkdownCleaner()
+
+
+def clean_for_voice(text: str) -> str:
+    """
+    Convertit le markdown en texte brut, destiné à la synthèse vocale (TTS).
+    À n'appliquer que pour la sortie vocale : les dashboards web conservent
+    le markdown tel quel.
+    """
+    return _cleaner.clean_markdown_string(text).strip()
 
 # ── Tool definitions ──────────────────────────────────────────────────────────
 
@@ -127,6 +139,16 @@ Règles importantes :
 - Pour une simple question de localisation ("où est X ?"), utilise `find_teacher` ou `get_teacher_rooms`
   sans déclencher la navigation.
 - Si tu dois naviguer vers un prof, commence par trouver sa salle, puis appelle `navigate_to`.
+
+Gestion des résultats de recherche d'enseignant :
+- Aucun résultat : dis clairement que tu n'as trouvé personne à ce nom.
+- Un seul résultat : poursuis normalement.
+- Plusieurs résultats : NE choisis pas au hasard. Demande à l'utilisateur de
+  préciser de qui il s'agit, en listant les personnes trouvées avec leur email
+  pour les distinguer.
+- Si plusieurs enseignants correspondent, n'appelle JAMAIS `navigate_to` :
+  demande d'abord lequel, puis navigue une fois la personne identifiée.
+
 - Réponds en français, de manière concise et naturelle."""
 
 
@@ -196,6 +218,8 @@ def run(user_message: str, history: list[dict] | None = None) -> AgentResult:
 
         response = chat(messages, tools=TOOLS)
 
+    # On renvoie le markdown brut. Le nettoyage pour la voix est appliqué
+    # en aval (clean_for_voice), uniquement pour la sortie vocale.
     return AgentResult(
         response=response.content or "",
         navigation_triggered=navigation_triggered,

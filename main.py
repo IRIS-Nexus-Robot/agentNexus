@@ -12,6 +12,7 @@ DOCS_DIR.mkdir(parents=True, exist_ok=True)
 class ChatRequest(BaseModel):
     message: str
     history: list[dict] | None = None
+    voice: bool = False  # True → réponse nettoyée (texte brut) pour le Text-to-Speech
 
 
 class ChatResponse(BaseModel):
@@ -37,8 +38,14 @@ app = FastAPI(
 async def chat_endpoint(request: ChatRequest) -> ChatResponse:
     try:
         result = agent.run(request.message, request.history)
+        # Markdown conservé pour les dashboards web ; nettoyé pour la voix.
+        response_text = (
+            agent.clean_for_voice(result.response)
+            if request.voice
+            else result.response
+        )
         return ChatResponse(
-            response=result.response,
+            response=response_text,
             navigation_triggered=result.navigation_triggered,
             destination=result.destination,
         )

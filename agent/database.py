@@ -1,144 +1,113 @@
 """
-SQLAlchemy models and query helpers matching the iris_db schema (init.sql).
+Client HTTP vers l'API IRIS — source des données enseignants et salles.
 
-Key relations for the agent:
-  users  --[user_roles]--> roles
-  users  --[professor_rooms]--> rooms
+Remplace l'accès direct à MySQL (roadmap Phase 1) : l'API IRIS reste la seule
+à connaître le schéma de la base, ce qui supprime la duplication d'ORM.
+
+Endpoints utilisés :
+  GET /users/search?name=     recherche d'utilisateurs par nom (LIKE insensible à la casse)
+  GET /users/                 liste de tous les utilisateurs
+  GET /users/{id}/roles       rôles d'un utilisateur
+  GET /users/{id}/rooms       salles attribuées à un professeur
+  GET /rooms/                 liste des salles
+  GET /rooms/{id}/professors  professeurs affectés à une salle
+
+Les noms de fonctions sont inchangés : agent.py n'a pas à être modifié.
 """
-from sqlalchemy import (
-    create_engine, text,
-    Column, Integer, String, Boolean, DateTime, Float, JSON, Enum, Table, ForeignKey,
-)
-from sqlalchemy.orm import DeclarativeBase, Session, relationship
-import sys, os
+import sys
+import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import requests
 from config import settings
 
-_url = (
-    f"mysql+pymysql://{settings.db_user}:{settings.db_password}"
-    f"@{settings.db_host}:{settings.db_port}/{settings.db_name}"
-    f"?charset=utf8mb4"
-)
-engine = create_engine(_url, echo=False, pool_pre_ping=True)
+BASE_URL = settings.iris_api_url.rstrip("/")
+TIMEOUT = 10  # secondes
 
 
-class Base(DeclarativeBase):
-    pass
+def _get(path: str, params: dict | None = None) -> list | dict:
+    """Appel GET vers l'API IRIS. Lève une exception en cas d'échec."""
+    response = requests.get(f"{BASE_URL}{path}", params=params, timeout=TIMEOUT)
+    response.raise_for_status()
+    return response.json()
 
 
-# ── Association tables ────────────────────────────────────────────────────────
-
-professor_rooms = Table(
-    "professor_rooms", Base.metadata,
-    Column("user_id", Integer, ForeignKey("users.id"), primary_key=True),
-    Column("room_id", Integer, ForeignKey("rooms.id"), primary_key=True),
-)
-
-user_roles_table = Table(
-    "user_roles", Base.metadata,
-    Column("user_id", Integer, ForeignKey("users.id"), primary_key=True),
-    Column("role_id", Integer, ForeignKey("roles.id"), primary_key=True),
-)
+def _is_professor(user_id: int) -> bool:
+    roles = _get(f"/users/{user_id}/roles")
+    return any(r.get("name") == "professeur" for r in roles)
 
 
-# ── ORM models ────────────────────────────────────────────────────────────────
-
-class Role(Base):
-    __tablename__ = "roles"
-    id   = Column(Integer, primary_key=True)
-    name = Column(String(50), nullable=False, unique=True)
-    users = relationship("User", secondary=user_roles_table, back_populates="roles")
-
-
-class Room(Base):
-    __tablename__ = "rooms"
-    id          = Column(Integer, primary_key=True)
-    code        = Column(String(20), nullable=False, unique=True)
-    floor       = Column(Integer)
-    description = Column(String(255))
-    professors  = relationship("User", secondary=professor_rooms, back_populates="rooms")
-
-
-class User(Base):
-    __tablename__ = "users"
-    id            = Column(Integer, primary_key=True)
-    name          = Column(String(100), nullable=False)
-    email         = Column(String(150), nullable=False, unique=True)
-    password_hash = Column(String(255), nullable=False)
-    created_at    = Column(DateTime)
-    roles = relationship("Role", secondary=user_roles_table, back_populates="users")
-    rooms = relationship("Room", secondary=professor_rooms, back_populates="professors")
-
-
-# ── Query helpers ─────────────────────────────────────────────────────────────
-
-def _is_professor(user: User) -> bool:
-    return any(r.name == "professeur" for r in user.roles)
+def _room_dict(room: dict) -> dict:
+    return {
+        "code": room.get("code"),
+        "floor": room.get("floor"),
+        "description": room.get("description"),
+    }
 
 
 def find_teacher(name: str) -> list[dict]:
-    """Find professors whose name contains the search term."""
-    with Session(engine) as session:
-        users = (
-            session.query(User)
-            .filter(User.name.ilike(f"%{name}%"))
-            .all()
-        )
-        results = []
-        for u in users:
-            if _is_professor(u):
-                results.append({
-                    "id":    u.id,
-                    "name":  u.name,
-                    "email": u.email,
-                    "rooms": [{"code": r.code, "floor": r.floor, "description": r.description} for r in u.rooms],
-                })
-        return results
+    """Recherche des enseignants par nom, avec leurs salles attribuées."""
+    users = _get("/users/search", params={"name": name})
+    results = []
+    for u in users:
+        if not _is_professor(u["id"]):
+            continue
+        rooms = _get(f"/users/{u['id']}/rooms")
+        results.append({
+            "id": u["id"],
+            "name": u["name"],
+            "email": u.get("email"),
+            "rooms": [_room_dict(r) for r in rooms],
+        })
+    return results
 
 
 def get_teacher_rooms(teacher_name: str) -> list[dict]:
-    """Return the rooms associated with a professor."""
-    results = find_teacher(teacher_name)
-    if not results:
-        return []
+    """Salles associées à un enseignant donné."""
+    teachers = find_teacher(teacher_name)
     rows = []
-    for teacher in results:
+    for teacher in teachers:
         for room in teacher["rooms"]:
             rows.append({"teacher": teacher["name"], **room})
     return rows
 
 
 def get_room_teachers(room_code: str) -> list[dict]:
-    """Return professors assigned to a given room code."""
-    with Session(engine) as session:
-        rooms = (
-            session.query(Room)
-            .filter(Room.code.ilike(f"%{room_code}%"))
-            .all()
-        )
-        rows = []
-        for room in rooms:
-            for prof in room.professors:
-                rows.append({
-                    "room":  room.code,
-                    "floor": room.floor,
-                    "description": room.description,
-                    "teacher": prof.name,
-                    "email":   prof.email,
-                })
-        return rows
+    """Enseignants affectés à une salle (recherche par code de salle)."""
+    rooms = _get("/rooms/")
+    rows = []
+    for room in rooms:
+        if room_code.lower() not in (room.get("code") or "").lower():
+            continue
+        professors = _get(f"/rooms/{room['id']}/professors")
+        for prof in professors:
+            rows.append({
+                "room": room.get("code"),
+                "floor": room.get("floor"),
+                "description": room.get("description"),
+                "teacher": prof["name"],
+                "email": prof.get("email"),
+            })
+    return rows
 
 
 def list_all_teachers() -> list[dict]:
-    """Return all professors with their rooms."""
-    with Session(engine) as session:
-        users = session.query(User).all()
-        results = []
-        for u in users:
-            if _is_professor(u):
-                results.append({
-                    "name":  u.name,
-                    "email": u.email,
-                    "rooms": [r.code for r in u.rooms],
-                })
-        return results
+    """
+    Liste tous les enseignants avec leurs salles.
+
+    Note : l'API ne propose pas de filtre par rôle, on parcourt donc tous
+    les utilisateurs. Acceptable pour le volume de l'EPF ; un endpoint
+    `GET /users/?role=professeur` permettrait d'optimiser plus tard.
+    """
+    users = _get("/users/")
+    results = []
+    for u in users:
+        if not _is_professor(u["id"]):
+            continue
+        rooms = _get(f"/users/{u['id']}/rooms")
+        results.append({
+            "name": u["name"],
+            "email": u.get("email"),
+            "rooms": [r.get("code") for r in rooms],
+        })
+    return results
