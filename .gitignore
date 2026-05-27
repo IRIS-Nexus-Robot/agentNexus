@@ -16,6 +16,7 @@ data/epf.db
 
 # Documents uploadés (à versionner manuellement si nécessaire)
 data/documents/
+docs/
 
 # IDE
 .vscode/
