@@ -12,7 +12,6 @@ env/
 
 # Données générées
 data/chroma/
-data/epf.db
 
 # Documents uploadés (à versionner manuellement si nécessaire)
 data/documents/

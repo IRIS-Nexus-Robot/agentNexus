@@ -1,3 +1,0 @@
-[submodule "database"]
-	path = database
-	url = git@gitlab.com:projet-iris-epf/database.git
