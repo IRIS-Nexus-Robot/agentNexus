@@ -7,8 +7,9 @@ from .llm import embed
 
 CHROMA_DIR = Path(__file__).parent.parent / "data" / "chroma"
 COLLECTION_NAME = "epf_docs"
-CHUNK_SIZE = 500
-CHUNK_OVERLAP = 50
+CHUNK_SIZE = 200
+CHUNK_OVERLAP = 20
+CHUNK_MAX_CHARS = 1500
 
 _client: chromadb.ClientAPI | None = None
 _collection: chromadb.Collection | None = None
@@ -31,7 +32,9 @@ def _chunk_text(text: str) -> list[str]:
     start = 0
     while start < len(words):
         end = min(start + CHUNK_SIZE, len(words))
-        chunks.append(" ".join(words[start:end]))
+        chunk = " ".join(words[start:end])[:CHUNK_MAX_CHARS]
+        if chunk.strip():
+            chunks.append(chunk)
         start += CHUNK_SIZE - CHUNK_OVERLAP
     return chunks
 
