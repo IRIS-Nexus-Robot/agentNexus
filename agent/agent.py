@@ -149,17 +149,22 @@ Gestion des résultats de recherche d'enseignant :
 - Si plusieurs enseignants correspondent, n'appelle JAMAIS `navigate_to` :
   demande d'abord lequel, puis navigue une fois la personne identifiée.
 
-- Réponds en français, de manière concise et naturelle."""
+Réponds en français."""
+
+
+TEXT_ADDENDUM = """
+
+Réponse écrite : sobre, professionnelle et courte — 120 mots maximum. Quelques
+phrases ou une liste de 3-4 puces, jamais un dossier. Pas de tableau, pas de
+sections, pas de récapitulatif de fin, pas d'emoji. Gras et liste courte
+autorisés. Donne l'essentiel et propose d'approfondir si besoin."""
 
 
 VOICE_ADDENDUM = """
 
-Mode oral : ta réponse sera lue à voix haute par une synthèse vocale.
-- Sois bref. Une à deux phrases courtes quand c'est possible.
-- Va droit à l'essentiel : pas de préambule, pas de récapitulatif final.
-- Pas de listes à puces, pas de tableaux, pas de markdown : juste des phrases.
-- En cas de plusieurs résultats à désambiguïser, énonce-les naturellement
-  (« deux personnes correspondent : X et Y, laquelle ? ») plutôt qu'en liste."""
+Réponse orale (lue à voix haute) : reste sobre et va droit au but, 2 à 3 phrases
+maximum. Aucune liste, aucun titre, aucun markdown ni emoji, uniquement des
+phrases. Si le sujet est riche, donne le point clé et propose d'en dire plus."""
 
 
 def run(user_message: str, history: list[dict] | None = None, voice: bool = False) -> AgentResult:
@@ -170,7 +175,7 @@ def run(user_message: str, history: list[dict] | None = None, voice: bool = Fals
     voice: si True, ajoute des consignes pour des réponses adaptées à la
            synthèse vocale (plus courtes, sans markdown).
     """
-    system_prompt = SYSTEM_PROMPT + (VOICE_ADDENDUM if voice else "")
+    system_prompt = SYSTEM_PROMPT + (VOICE_ADDENDUM if voice else TEXT_ADDENDUM)
     messages: list[dict] = [{"role": "system", "content": system_prompt}]
     if history:
         messages.extend(history)
