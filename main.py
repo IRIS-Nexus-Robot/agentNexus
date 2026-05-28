@@ -1,5 +1,6 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
 from fastapi import FastAPI, HTTPException, UploadFile, File
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
@@ -11,9 +12,14 @@ DOCS_DIR = Path(__file__).parent / "data" / "documents"
 DOCS_DIR.mkdir(parents=True, exist_ok=True)
 
 
+class HistoryMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str
+
+
 class ChatRequest(BaseModel):
     message: str
-    history: list[dict] | None = None
+    history: list[HistoryMessage] = []
     voice: bool = False  # True → réponse nettoyée (texte brut) pour le Text-to-Speech
 
 
@@ -39,7 +45,8 @@ app = FastAPI(
 @app.post("/chat", response_model=ChatResponse)
 async def chat_endpoint(request: ChatRequest) -> ChatResponse:
     try:
-        result = agent.run(request.message, request.history)
+        history = [m.model_dump() for m in request.history]
+        result = agent.run(request.message, history, voice=request.voice)
         # Markdown conservé pour les dashboards web ; nettoyé pour la voix.
         response_text = (
             agent.clean_for_voice(result.response)
