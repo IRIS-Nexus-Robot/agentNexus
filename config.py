@@ -9,6 +9,9 @@ class Settings(BaseSettings):
     ollama_chat_model: str = "llama3.2"
     ollama_embed_model: str = "nomic-embed-text"
 
+    # Redis (mémoire de session partagée entre workers)
+    redis_url: str = "redis://localhost:6379/0"
+
     class Config:
         env_file = ".env"
         env_file_encoding = "utf-8"
