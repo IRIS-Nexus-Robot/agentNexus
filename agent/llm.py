@@ -20,3 +20,8 @@ def chat(messages: list[dict], tools: list[dict] | None = None) -> Any:
 def embed(text: str) -> list[float]:
     response = ollama.embeddings(model=EMBED_MODEL, prompt=text)
     return response.embedding
+
+
+def ping() -> None:
+    """Vérifie la disponibilité d'Ollama. Lève une exception si injoignable."""
+    ollama.list()

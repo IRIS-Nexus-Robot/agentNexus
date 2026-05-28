@@ -1,8 +1,10 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, UploadFile, File
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
-from agent import agent
+from agent import agent, llm
+from agent import database as iris_api
 from agent.rag import ingest_directory
 
 DOCS_DIR = Path(__file__).parent / "data" / "documents"
@@ -77,5 +79,26 @@ async def upload_document(file: UploadFile = File(...)) -> dict:
 
 
 @app.get("/health")
-async def health() -> dict:
-    return {"status": "ok"}
+async def health() -> JSONResponse:
+    """
+    Renvoie 200 si Ollama et l'API IRIS répondent, 503 sinon.
+    Le détail par composant figure toujours dans le corps de la réponse.
+    """
+    components: dict[str, dict] = {}
+    overall_ok = True
+
+    for name, check in (("ollama", llm.ping), ("iris_api", iris_api.ping)):
+        try:
+            check()
+            components[name] = {"status": "ok"}
+        except Exception as exc:
+            components[name] = {"status": "ko", "detail": str(exc)}
+            overall_ok = False
+
+    return JSONResponse(
+        status_code=200 if overall_ok else 503,
+        content={
+            "status": "ok" if overall_ok else "degraded",
+            "components": components,
+        },
+    )

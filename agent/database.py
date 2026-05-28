@@ -23,6 +23,13 @@ from config import settings
 
 BASE_URL = settings.iris_api_url.rstrip("/")
 TIMEOUT = 10  # secondes
+HEALTH_TIMEOUT = 3  # secondes — court pour ne pas bloquer /health
+
+
+def ping() -> None:
+    """Vérifie la disponibilité de l'API IRIS. Lève une exception si injoignable."""
+    response = requests.get(f"{BASE_URL}/", timeout=HEALTH_TIMEOUT)
+    response.raise_for_status()
 
 
 def _get(path: str, params: dict | None = None) -> list | dict:
