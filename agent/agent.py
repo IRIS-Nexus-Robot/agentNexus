@@ -152,12 +152,26 @@ Gestion des résultats de recherche d'enseignant :
 - Réponds en français, de manière concise et naturelle."""
 
 
-def run(user_message: str, history: list[dict] | None = None) -> AgentResult:
+VOICE_ADDENDUM = """
+
+Mode oral : ta réponse sera lue à voix haute par une synthèse vocale.
+- Sois bref. Une à deux phrases courtes quand c'est possible.
+- Va droit à l'essentiel : pas de préambule, pas de récapitulatif final.
+- Pas de listes à puces, pas de tableaux, pas de markdown : juste des phrases.
+- En cas de plusieurs résultats à désambiguïser, énonce-les naturellement
+  (« deux personnes correspondent : X et Y, laquelle ? ») plutôt qu'en liste."""
+
+
+def run(user_message: str, history: list[dict] | None = None, voice: bool = False) -> AgentResult:
     """
     Process a user message and return an AgentResult.
+
     history: list of {"role": "user"|"assistant", "content": str}
+    voice: si True, ajoute des consignes pour des réponses adaptées à la
+           synthèse vocale (plus courtes, sans markdown).
     """
-    messages: list[dict] = [{"role": "system", "content": SYSTEM_PROMPT}]
+    system_prompt = SYSTEM_PROMPT + (VOICE_ADDENDUM if voice else "")
+    messages: list[dict] = [{"role": "system", "content": system_prompt}]
     if history:
         messages.extend(history)
     messages.append({"role": "user", "content": user_message})
