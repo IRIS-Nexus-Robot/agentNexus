@@ -26,6 +26,26 @@ def _get_collection() -> chromadb.Collection:
     return _collection
 
 
+def reset_collection() -> None:
+    """Supprime et recrée la collection vide.
+
+    Indispensable après un changement de modèle d'embedding : la dimension des
+    vecteurs change (ex. nomic 768 → bge-m3 1024) et Chroma rejette tout ajout
+    de dimension incompatible dans une collection existante.
+    """
+    global _client, _collection
+    client = _client or chromadb.PersistentClient(path=str(CHROMA_DIR))
+    try:
+        client.delete_collection(COLLECTION_NAME)
+    except Exception:
+        pass  # collection absente : rien à supprimer
+    _client = client
+    _collection = client.get_or_create_collection(
+        name=COLLECTION_NAME,
+        metadata={"hnsw:space": "cosine"},
+    )
+
+
 def _chunk_text(text: str) -> list[str]:
     words = text.split()
     chunks = []

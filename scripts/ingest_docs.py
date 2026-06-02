@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from agent.rag import ingest_directory
+from agent.rag import ingest_directory, reset_collection
 
 DOCS_DIR = Path(__file__).parent.parent / "data" / "documents"
 
@@ -23,7 +23,9 @@ def main() -> None:
         print(f"No documents found in {DOCS_DIR}. Add PDF, Word, or TXT files and re-run.")
         return
 
-    print(f"Found {len(supported)} document(s). Ingesting...")
+    print(f"Found {len(supported)} document(s). Rebuilding collection...")
+    reset_collection()  # repart d'une collection vide (obligatoire si le modèle
+                        # d'embedding a changé : la dimension des vecteurs diffère)
     total = ingest_directory(DOCS_DIR)
     print(f"Done — {total} chunk(s) indexed.")
 

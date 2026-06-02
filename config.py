@@ -7,7 +7,7 @@ class Settings(BaseSettings):
 
     # Ollama
     ollama_chat_model: str = "llama3.2"
-    ollama_embed_model: str = "nomic-embed-text"
+    ollama_embed_model: str = "bge-m3"  # multilingue, fort en français
 
     # Redis (mémoire de session partagée entre workers)
     redis_url: str = "redis://localhost:6379/0"
