@@ -6,9 +6,11 @@ or navigation (Dijkstra trigger).
 import json
 from dataclasses import dataclass
 from markdowncleaner import MarkdownCleaner
-from .llm import chat
+from .llm import chat, LLMUnavailable
 from .rag import search as rag_search
-from .database import find_teacher, get_teacher_rooms, get_room_teachers, list_all_teachers
+from .database import (
+    find_teacher, get_teacher_rooms, get_room_teachers, list_all_teachers, IrisAPIError,
+)
 from .navigation import launch_navigation, navigable_rooms
 
 _cleaner = MarkdownCleaner()
@@ -254,6 +256,15 @@ maximum. Aucune liste, aucun titre, aucun markdown ni emoji, uniquement des
 phrases. Si le sujet est riche, donne le point clé et propose d'en dire plus."""
 
 
+# Message parlé de repli si le LLM lui-même est injoignable : on ne peut alors
+# rien générer, le robot doit quand même dire quelque chose de clair à voix haute
+# plutôt que planter ou rester muet (roadmap Phase 6).
+_LLM_DOWN_MESSAGE = (
+    "Désolé, je ne peux pas répondre pour l'instant : mon module de langage ne "
+    "répond pas. Réessayez dans un instant."
+)
+
+
 # ── Trace de debug (mode verbose) ───────────────────────────────────────────────
 # Permet de suivre le raisonnement de l'agent : outils exposés à chaque tour,
 # domaine choisi, appels d'outils + arguments, résultats. Activé via `verbose=True`
@@ -344,64 +355,99 @@ def run(
             return {"salles_navigables": sorted(navigable_rooms())}
         if name == "navigate_to":
             room = args["room_code"]
-            if launch_navigation(room, stream_output=nav_stream):  # non-blocking
+            status = launch_navigation(room, stream_output=nav_stream)  # non-blocking
+            if status == "launched":
                 navigation_triggered = True
                 destination = room
                 return {"status": "navigation_launched", "destination": room}
-            # Salle absente de la carte du robot : on ne lance rien.
+            if status == "hors_carte":
+                # Salle absente de la carte du robot : on ne lance rien.
+                return {
+                    "status": "salle_hors_carte",
+                    "room_code": room,
+                    "salles_navigables": sorted(navigable_rooms()),
+                    "consigne": (
+                        "Cette salle n'est pas sur la carte du robot : tu ne peux pas "
+                        "l'y conduire. Dis-le clairement et propose les salles accessibles."
+                    ),
+                }
+            # status == "indisponible" : le système de navigation est en panne.
             return {
-                "status": "salle_hors_carte",
-                "room_code": room,
-                "salles_navigables": sorted(navigable_rooms()),
+                "status": "navigation_indisponible",
                 "consigne": (
-                    "Cette salle n'est pas sur la carte du robot : tu ne peux pas "
-                    "l'y conduire. Dis-le clairement et propose les salles accessibles."
+                    "Le système de navigation du robot est momentanément indisponible : "
+                    "tu ne peux conduire personne pour l'instant. Dis-le clairement, sans "
+                    "inventer d'autre raison ni promettre de déplacement."
                 ),
             }
         return {"error": f"Outil inconnu : {name}"}
 
-    if verbose:
-        _trace(f"outils exposés : {_tool_names(active_tools)}")
-    response = chat(messages, tools=active_tools)
-
-    while response.tool_calls:
-        if verbose and response.content:
-            _trace(f"pensée : {response.content.strip()}")
-        messages.append({
-            "role": "assistant",
-            "content": response.content or "",
-            "tool_calls": [
-                {
-                    "id": tc.function.name,
-                    "type": "function",
-                    "function": {
-                        "name": tc.function.name,
-                        "arguments": tc.function.arguments,
-                    },
-                }
-                for tc in response.tool_calls
-            ],
-        })
-
-        for tc in response.tool_calls:
-            if verbose:
-                _trace(f"appel : {tc.function.name}({_fmt_args(tc.function.arguments)})")
-            try:
-                result = _call_tool(tc.function.name, tc.function.arguments)
-            except Exception as exc:
-                result = {"error": str(exc)}
-            if verbose:
-                _trace(f"résultat : {_fmt_result(result)}")
-
-            messages.append({
-                "role": "tool",
-                "content": json.dumps(result, ensure_ascii=False),
-                "name": tc.function.name,
-            })
-
+    def _converse():
+        """Boucle de dialogue LLM ↔ outils. Renvoie le message final du modèle.
+        Peut lever LLMUnavailable (Ollama injoignable) ; c'est run() qui dégrade."""
         if verbose:
             _trace(f"outils exposés : {_tool_names(active_tools)}")
         response = chat(messages, tools=active_tools)
+
+        while response.tool_calls:
+            if verbose and response.content:
+                _trace(f"pensée : {response.content.strip()}")
+            messages.append({
+                "role": "assistant",
+                "content": response.content or "",
+                "tool_calls": [
+                    {
+                        "id": tc.function.name,
+                        "type": "function",
+                        "function": {
+                            "name": tc.function.name,
+                            "arguments": tc.function.arguments,
+                        },
+                    }
+                    for tc in response.tool_calls
+                ],
+            })
+
+            for tc in response.tool_calls:
+                if verbose:
+                    _trace(f"appel : {tc.function.name}({_fmt_args(tc.function.arguments)})")
+                try:
+                    result = _call_tool(tc.function.name, tc.function.arguments)
+                except IrisAPIError:
+                    # API IRIS injoignable : on ne plante pas, on demande au modèle
+                    # de le dire clairement plutôt que d'inventer des coordonnées.
+                    result = {
+                        "error": "annuaire_injoignable",
+                        "consigne": (
+                            "L'annuaire (API IRIS) est momentanément injoignable : tu ne "
+                            "peux pas accéder aux informations enseignants ou salles. Dis-le "
+                            "clairement à l'utilisateur, n'invente aucune donnée."
+                        ),
+                    }
+                except LLMUnavailable:
+                    raise  # tout le LLM est indisponible (ex. embedding RAG) → run()
+                except Exception as exc:
+                    result = {"error": str(exc)}
+                if verbose:
+                    _trace(f"résultat : {_fmt_result(result)}")
+
+                messages.append({
+                    "role": "tool",
+                    "content": json.dumps(result, ensure_ascii=False),
+                    "name": tc.function.name,
+                })
+
+            if verbose:
+                _trace(f"outils exposés : {_tool_names(active_tools)}")
+            response = chat(messages, tools=active_tools)
+        return response
+
+    try:
+        response = _converse()
+    except LLMUnavailable:
+        # Ollama injoignable : impossible de générer quoi que ce soit. Le robot
+        # parle quand même, avec un message de repli clair (roadmap Phase 6).
+        return AgentResult(response=_LLM_DOWN_MESSAGE)
 
     # On renvoie le markdown brut. Le nettoyage pour la voix est appliqué
     # en aval (clean_for_voice), uniquement pour la sortie vocale.

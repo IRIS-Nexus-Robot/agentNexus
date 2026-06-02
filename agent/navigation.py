@@ -44,6 +44,12 @@ def is_navigable(room_code: str) -> bool:
     return room_code in navigable_rooms()
 
 
+def _carto_available() -> bool:
+    """Le sous-module de navigation est-il présent et exploitable ?
+    (sous-module non initialisé, carte absente → navigation indisponible)."""
+    return (CARTOGRAPHY_DIR / "main.py").is_file() and _MAP_FILE.is_file()
+
+
 def _run_mission(room_code: str, stream_output: bool = False) -> None:
     """Exécute la mission de navigation en sous-processus (bloque ce thread,
     pas l'agent). L'interpréteur est surchargeable via CARTOGRAPHY_PYTHON si le
@@ -67,16 +73,23 @@ def _run_mission(room_code: str, stream_output: bool = False) -> None:
         logger.error(f"[navigation] sous-processus impossible pour {room_code} : {exc}")
 
 
-def launch_navigation(room_code: str, stream_output: bool = False) -> bool:
-    """Lance la navigation (fire-and-forget).
+def launch_navigation(room_code: str, stream_output: bool = False) -> str:
+    """Lance la navigation (fire-and-forget). Retourne un statut :
 
-    Retourne False si la salle n'est pas sur la carte (rien n'est lancé), True si
-    le sous-processus de mission a démarré. stream_output affiche le déroulé de
-    la mission dans le terminal (debug), au lieu de le capturer.
+      "launched"     : le sous-processus de mission a démarré ;
+      "hors_carte"   : la salle n'est pas sur la carte (rien n'est lancé) ;
+      "indisponible" : le système de navigation lui-même est inexploitable
+                       (sous-module absent, carte illisible).
+
+    stream_output affiche le déroulé de la mission dans le terminal (debug),
+    au lieu de le capturer.
     """
+    if not _carto_available():
+        logger.error(f"[navigation] système indisponible (sous-module/carte absent) : {CARTOGRAPHY_DIR}")
+        return "indisponible"
     if not is_navigable(room_code):
         logger.info(f"[navigation] salle hors carte, non lancée : {room_code}")
-        return False
+        return "hors_carte"
     thread = threading.Thread(
         target=_run_mission,
         args=(room_code, stream_output),
@@ -85,4 +98,4 @@ def launch_navigation(room_code: str, stream_output: bool = False) -> bool:
     )
     thread.start()
     logger.info(f"[navigation] mission lancée pour la salle {room_code}")
-    return True
+    return "launched"

@@ -16,17 +16,28 @@ tours `{"role": ..., "content": ...}` sérialisés en JSON. Deux garde-fous :
     (pas de balayage manuel).
 """
 import json
+import logging
 from uuid import uuid4
 
 import redis
 
 from config import settings
 
+logger = logging.getLogger(__name__)
+
 MAX_TURNS = 5  # tours (user + assistant) conservés par session
 SESSION_TTL_SECONDS = 30 * 60  # expiration d'une session inactive
 _MAX_MESSAGES = MAX_TURNS * 2
 
-_redis = redis.from_url(settings.redis_url, decode_responses=True)
+# Timeouts socket : sans eux, un Redis injoignable bloque la requête /chat le
+# temps du timeout TCP par défaut du système. La mémoire de session est un
+# confort, pas un prérequis : on dégrade vite (cf. get_history / record).
+_redis = redis.from_url(
+    settings.redis_url,
+    decode_responses=True,
+    socket_connect_timeout=settings.redis_timeout,
+    socket_timeout=settings.redis_timeout,
+)
 
 
 def _key(session_id: str) -> str:
@@ -48,8 +59,15 @@ def resolve(session_id: str | None) -> str:
 
 
 def get_history(session_id: str) -> list[dict]:
-    """Historique de la session, sous forme de tours user/assistant."""
-    return [json.loads(m) for m in _redis.lrange(_key(session_id), 0, -1)]
+    """Historique de la session, sous forme de tours user/assistant.
+
+    Si Redis est injoignable, on dégrade : conversation sans mémoire plutôt que
+    requête en échec (la mémoire est un confort, pas un prérequis)."""
+    try:
+        return [json.loads(m) for m in _redis.lrange(_key(session_id), 0, -1)]
+    except redis.RedisError as exc:
+        logger.warning(f"[session] Redis injoignable, conversation sans mémoire : {exc}")
+        return []
 
 
 def record(session_id: str, user_message: str, assistant_response: str) -> None:
@@ -60,6 +78,9 @@ def record(session_id: str, user_message: str, assistant_response: str) -> None:
     On ne mémorise que le message utilisateur et la réponse finale de
     l'assistant — pas les appels d'outils intermédiaires — pour garder un
     contexte propre et léger aux tours suivants.
+
+    Si Redis est injoignable, on ne mémorise rien (dégradation silencieuse) :
+    la réponse a déjà été produite, inutile de la faire échouer après coup.
     """
     key = _key(session_id)
     pipe = _redis.pipeline()
@@ -70,4 +91,7 @@ def record(session_id: str, user_message: str, assistant_response: str) -> None:
     )
     pipe.ltrim(key, -_MAX_MESSAGES, -1)
     pipe.expire(key, SESSION_TTL_SECONDS)
-    pipe.execute()
+    try:
+        pipe.execute()
+    except redis.RedisError as exc:
+        logger.warning(f"[session] Redis injoignable, tour non mémorisé : {exc}")

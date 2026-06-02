@@ -26,6 +26,10 @@ TIMEOUT = 10  # secondes
 HEALTH_TIMEOUT = 3  # secondes — court pour ne pas bloquer /health
 
 
+class IrisAPIError(RuntimeError):
+    """L'API IRIS est injoignable ou répond en erreur. Cas dégradable, pas un bug."""
+
+
 def ping() -> None:
     """Vérifie la disponibilité de l'API IRIS. Lève une exception si injoignable."""
     response = requests.get(f"{BASE_URL}/", timeout=HEALTH_TIMEOUT)
@@ -33,10 +37,14 @@ def ping() -> None:
 
 
 def _get(path: str, params: dict | None = None) -> list | dict:
-    """Appel GET vers l'API IRIS. Lève une exception en cas d'échec."""
-    response = requests.get(f"{BASE_URL}{path}", params=params, timeout=TIMEOUT)
-    response.raise_for_status()
-    return response.json()
+    """Appel GET vers l'API IRIS. Convertit toute erreur réseau/HTTP en
+    IrisAPIError pour que l'agent dégrade proprement au lieu de planter."""
+    try:
+        response = requests.get(f"{BASE_URL}{path}", params=params, timeout=TIMEOUT)
+        response.raise_for_status()
+        return response.json()
+    except requests.RequestException as exc:
+        raise IrisAPIError(str(exc)) from exc
 
 
 def _is_professor(user_id: int) -> bool:

@@ -1,3 +1,4 @@
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, UploadFile, File
@@ -7,8 +8,17 @@ from agent import agent, llm, session
 from agent import database as iris_api
 from agent.rag import ingest_directory
 
+logger = logging.getLogger(__name__)
+
 DOCS_DIR = Path(__file__).parent / "data" / "documents"
 DOCS_DIR.mkdir(parents=True, exist_ok=True)
+
+# Message parlé de dernier recours : le robot lit toujours quelque chose de clair
+# à voix haute plutôt que de renvoyer une 500 brute (roadmap Phase 6).
+_FALLBACK_MESSAGE = (
+    "Désolé, une erreur interne m'empêche de répondre pour l'instant. "
+    "Réessayez dans un instant."
+)
 
 
 class ChatRequest(BaseModel):
@@ -39,11 +49,13 @@ app = FastAPI(
 
 @app.post("/chat", response_model=ChatResponse)
 async def chat_endpoint(request: ChatRequest) -> ChatResponse:
+    # resolve() ne touche pas Redis : on a toujours un session_id à renvoyer,
+    # même si la suite échoue.
+    session_id = session.resolve(request.session_id)
     try:
-        session_id = session.resolve(request.session_id)
-        history = session.get_history(session_id)
+        history = session.get_history(session_id)  # dégrade en [] si Redis KO
         result = agent.run(request.message, history, voice=request.voice)
-        session.record(session_id, request.message, result.response)
+        session.record(session_id, request.message, result.response)  # no-op si Redis KO
         # Markdown conservé pour les dashboards web ; nettoyé pour la voix.
         response_text = (
             agent.clean_for_voice(result.response)
@@ -56,8 +68,11 @@ async def chat_endpoint(request: ChatRequest) -> ChatResponse:
             navigation_triggered=result.navigation_triggered,
             destination=result.destination,
         )
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc))
+    except Exception:
+        # Filet de sécurité : jamais de 500 brute vers la chaîne vocale. On loge
+        # la cause réelle et on renvoie un message lisible à voix haute.
+        logger.exception("Erreur inattendue dans /chat")
+        return ChatResponse(session_id=session_id, response=_FALLBACK_MESSAGE)
 
 
 @app.post("/documents/ingest")
