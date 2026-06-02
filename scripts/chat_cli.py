@@ -1,6 +1,7 @@
 """
 Quick CLI for testing the agent locally without starting FastAPI.
-Run: python scripts/chat_cli.py
+Run: python scripts/chat_cli.py          # normal
+     python scripts/chat_cli.py true     # mode logs : trace le routage et les outils
 """
 import sys
 from pathlib import Path
@@ -10,7 +11,11 @@ from agent import agent
 
 
 def main() -> None:
-    print("AgentNexus — Assistant EPF (tape 'exit' pour quitter)\n")
+    verbose = len(sys.argv) > 1 and sys.argv[1].lower() in ("true", "1", "logs")
+    print("AgentNexus — Assistant EPF (tape 'exit' pour quitter)")
+    if verbose:
+        print("Mode logs activé : routage, appels d'outils et résultats tracés.")
+    print()
     history: list[dict] = []
     while True:
         try:
@@ -21,7 +26,7 @@ def main() -> None:
         if not user_input or user_input.lower() in ("exit", "quit"):
             break
 
-        result = agent.run(user_input, history)
+        result = agent.run(user_input, history, verbose=verbose)
         print(f"Agent: {result.response}")
         if result.navigation_triggered:
             print(f"[navigation] → salle {result.destination}")

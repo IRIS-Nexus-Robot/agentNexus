@@ -116,6 +116,78 @@ TOOLS = [
 ]
 
 
+# ── Sous-groupes d'outils & routage d'intention ─────────────────────────────────
+# Le modèle choisit d'abord un domaine via un méta-outil `route_*`, ce qui n'expose
+# ensuite que les 2-3 outils pertinents au lieu des 6 — moins de charge, meilleure
+# orientation pour un petit modèle. Les `route_*` restent disponibles après routage
+# pour qu'il puisse se corriger s'il s'est trompé de domaine.
+
+_TOOLS_BY_NAME = {t["function"]["name"]: t for t in TOOLS}
+
+
+def _group(*names: str) -> list[dict]:
+    return [_TOOLS_BY_NAME[n] for n in names]
+
+
+INFO_TOOLS = _group("search_documents")
+ANNUAIRE_TOOLS = _group(
+    "find_teacher", "get_teacher_rooms", "get_room_teachers", "list_all_teachers"
+)
+# La navigation embarque les outils annuaire nécessaires pour résoudre la salle
+# d'un enseignant avant de déclencher le déplacement (cas « emmène-moi chez X »).
+NAVIGATION_TOOLS = _group("find_teacher", "get_teacher_rooms", "navigate_to")
+
+
+def _router_tool(name: str, description: str) -> dict:
+    return {
+        "type": "function",
+        "function": {
+            "name": name,
+            "description": description,
+            "parameters": {"type": "object", "properties": {}},
+        },
+    }
+
+
+ROUTER_TOOLS = [
+    _router_tool(
+        "route_info",
+        "Aiguille vers la recherche documentaire. À choisir pour les questions "
+        "générales sur l'EPF : règlements, procédures, programmes, vie étudiante.",
+    ),
+    _router_tool(
+        "route_annuaire",
+        "Aiguille vers l'annuaire des enseignants et des salles. À choisir pour "
+        "localiser une personne ou une salle, savoir qui occupe une salle, ou "
+        "lister les enseignants — sans déplacer le robot.",
+    ),
+    _router_tool(
+        "route_navigation",
+        "Aiguille vers la navigation physique du robot. À choisir UNIQUEMENT quand "
+        "l'utilisateur veut se rendre quelque part : emmène-moi, conduis-moi, "
+        "je veux aller, amène-moi.",
+    ),
+]
+
+_ROUTES = {
+    "route_info": INFO_TOOLS,
+    "route_annuaire": ANNUAIRE_TOOLS,
+    "route_navigation": NAVIGATION_TOOLS,
+}
+
+# Consigne d'ancrage jointe à tout retour de documents : sans elle, le modèle
+# répond de mémoire et invente (ex. fausses majeures). Avec, il s'appuie sur les
+# extraits et admet quand l'info manque.
+_GROUNDING = (
+    "Réponds uniquement à partir de ces extraits. Si l'information n'y figure pas, "
+    "dis clairement que tu ne l'as pas — n'invente rien."
+)
+
+
+def _rag_payload(query: str) -> dict:
+    return {"extraits": rag_search(query), "consigne": _GROUNDING}
+
+
 # ── Result type ───────────────────────────────────────────────────────────────
 
 @dataclass
@@ -167,13 +239,44 @@ maximum. Aucune liste, aucun titre, aucun markdown ni emoji, uniquement des
 phrases. Si le sujet est riche, donne le point clé et propose d'en dire plus."""
 
 
-def run(user_message: str, history: list[dict] | None = None, voice: bool = False) -> AgentResult:
+# ── Trace de debug (mode verbose) ───────────────────────────────────────────────
+# Permet de suivre le raisonnement de l'agent : outils exposés à chaque tour,
+# domaine choisi, appels d'outils + arguments, résultats. Activé via `verbose=True`
+# (cf. scripts/chat_cli.py true). N'écrit rien en mode normal.
+
+_DIM, _RESET = "\033[2m", "\033[0m"
+
+
+def _trace(msg: str) -> None:
+    print(f"{_DIM}  ┊ {msg}{_RESET}")
+
+
+def _tool_names(tools: list[dict]) -> str:
+    return ", ".join(t["function"]["name"] for t in tools)
+
+
+def _fmt_args(args: dict) -> str:
+    return ", ".join(f"{k}={v!r}" for k, v in args.items())
+
+
+def _fmt_result(result) -> str:
+    preview = json.dumps(result, ensure_ascii=False)
+    return preview if len(preview) <= 200 else preview[:200] + "…"
+
+
+def run(
+    user_message: str,
+    history: list[dict] | None = None,
+    voice: bool = False,
+    verbose: bool = False,
+) -> AgentResult:
     """
     Process a user message and return an AgentResult.
 
     history: list of {"role": "user"|"assistant", "content": str}
     voice: si True, ajoute des consignes pour des réponses adaptées à la
            synthèse vocale (plus courtes, sans markdown).
+    verbose: si True, trace le routage et les appels d'outils sur stdout.
     """
     system_prompt = SYSTEM_PROMPT + (VOICE_ADDENDUM if voice else TEXT_ADDENDUM)
     messages: list[dict] = [{"role": "system", "content": system_prompt}]
@@ -183,11 +286,25 @@ def run(user_message: str, history: list[dict] | None = None, voice: bool = Fals
 
     navigation_triggered = False
     destination: str | None = None
+    # Au départ, seuls les méta-outils sont exposés : le modèle choisit un domaine
+    # avant de voir les outils métier. Le routage bascule `active_tools` ensuite.
+    active_tools = ROUTER_TOOLS
 
     def _call_tool(name: str, args: dict):
-        nonlocal navigation_triggered, destination
+        nonlocal navigation_triggered, destination, active_tools
+        if name in _ROUTES:
+            # Méta-outil : on ouvre le sous-groupe correspondant (+ les routes,
+            # gardées disponibles pour permettre une correction de domaine).
+            active_tools = _ROUTES[name] + ROUTER_TOOLS
+            # Le domaine info n'a qu'une source : la recherche documentaire. On la
+            # lance tout de suite et on renvoie les extraits, plutôt que d'espérer
+            # que le modèle rappelle search_documents (qu'il « oublie » et répond
+            # alors de mémoire → hallucination).
+            if name == "route_info":
+                return _rag_payload(user_message)
+            return {"status": "ok"}
         if name == "search_documents":
-            return rag_search(args["query"])
+            return _rag_payload(args["query"])
         if name == "find_teacher":
             return find_teacher(args["name"])
         if name == "get_teacher_rooms":
@@ -204,9 +321,13 @@ def run(user_message: str, history: list[dict] | None = None, voice: bool = Fals
             return {"status": "navigation_launched", "destination": room}
         return {"error": f"Outil inconnu : {name}"}
 
-    response = chat(messages, tools=TOOLS)
+    if verbose:
+        _trace(f"outils exposés : {_tool_names(active_tools)}")
+    response = chat(messages, tools=active_tools)
 
     while response.tool_calls:
+        if verbose and response.content:
+            _trace(f"pensée : {response.content.strip()}")
         messages.append({
             "role": "assistant",
             "content": response.content or "",
@@ -224,10 +345,14 @@ def run(user_message: str, history: list[dict] | None = None, voice: bool = Fals
         })
 
         for tc in response.tool_calls:
+            if verbose:
+                _trace(f"appel : {tc.function.name}({_fmt_args(tc.function.arguments)})")
             try:
                 result = _call_tool(tc.function.name, tc.function.arguments)
             except Exception as exc:
                 result = {"error": str(exc)}
+            if verbose:
+                _trace(f"résultat : {_fmt_result(result)}")
 
             messages.append({
                 "role": "tool",
@@ -235,7 +360,9 @@ def run(user_message: str, history: list[dict] | None = None, voice: bool = Fals
                 "name": tc.function.name,
             })
 
-        response = chat(messages, tools=TOOLS)
+        if verbose:
+            _trace(f"outils exposés : {_tool_names(active_tools)}")
+        response = chat(messages, tools=active_tools)
 
     # On renvoie le markdown brut. Le nettoyage pour la voix est appliqué
     # en aval (clean_for_voice), uniquement pour la sortie vocale.
