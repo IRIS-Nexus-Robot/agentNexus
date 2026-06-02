@@ -264,6 +264,15 @@ _LLM_DOWN_MESSAGE = (
     "répond pas. Réessayez dans un instant."
 )
 
+# Garde-fou anti-boucle : un petit modèle peut rappeler des outils sans jamais
+# conclure (re-router, re-chercher en rond). Au-delà de cette limite on coupe et
+# on force une réponse en texte, outils retirés (roadmap Phase 6).
+MAX_TOOL_ROUNDS = 6
+_LOOP_GUARD_DIRECTIVE = (
+    "Tu as appelé trop d'outils sans répondre. Donne maintenant ta réponse finale "
+    "à l'utilisateur, en texte, à partir de ce que tu as déjà obtenu. N'appelle plus aucun outil."
+)
+
 
 # ── Trace de debug (mode verbose) ───────────────────────────────────────────────
 # Permet de suivre le raisonnement de l'agent : outils exposés à chaque tour,
@@ -389,7 +398,16 @@ def run(
             _trace(f"outils exposés : {_tool_names(active_tools)}")
         response = chat(messages, tools=active_tools)
 
+        rounds = 0
         while response.tool_calls:
+            rounds += 1
+            # Garde-fou : au-delà de MAX_TOOL_ROUNDS, on force une réponse en texte
+            # (outils retirés) pour casser une éventuelle boucle d'appels d'outils.
+            if rounds > MAX_TOOL_ROUNDS:
+                if verbose:
+                    _trace(f"garde-fou : {rounds - 1} tours d'outils atteints, réponse forcée")
+                messages.append({"role": "user", "content": _LOOP_GUARD_DIRECTIVE})
+                return chat(messages)  # sans outils → le modèle doit conclure
             if verbose and response.content:
                 _trace(f"pensée : {response.content.strip()}")
             messages.append({
