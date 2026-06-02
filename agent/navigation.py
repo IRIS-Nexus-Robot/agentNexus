@@ -1,32 +1,88 @@
 """
-Interface between the agent and the Dijkstra navigation algorithm.
+Interface entre l'agent et le programme de navigation (sous-module `cartography`).
 
-The actual Dijkstra / robot control is NOT our responsibility.
-We call `launch_navigation(room_code)` in a daemon thread so the agent
-keeps accepting requests while the robot moves.
+Le robot ne sait se rendre que dans les salles présentes sur sa carte
+(`cartography/cartographie.json`). Avant de lancer une mission, on vérifie que
+la salle existe ; sinon l'agent répond qu'il ne peut pas y aller (dégradation
+gracieuse, pas de plantage).
+
+La mission elle-même est exécutée en **sous-processus** (`python main.py <salle>`
+dans le repo cartography), dans un thread daemon : l'agent continue d'accepter
+des requêtes pendant que le robot se déplace.
 """
+import os
+import sys
+import json
+import subprocess
 import threading
 import logging
+from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
+# Sous-module vendoré à la racine du repo agent → chemin fixe, pas de config.
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+CARTOGRAPHY_DIR = _REPO_ROOT / "cartography"
+_MAP_FILE = CARTOGRAPHY_DIR / "cartographie.json"
 
-def _dijkstra_stub(room_code: str) -> None:
+
+def navigable_rooms() -> set[str]:
+    """Salles réellement présentes sur la carte (nœuds de type `room_zone`)."""
+    try:
+        data = json.loads(_MAP_FILE.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        logger.warning(f"[navigation] carte illisible ({_MAP_FILE}) : {exc}")
+        return set()
+    return {
+        node["room"]
+        for node in data.get("nodes", {}).values()
+        if node.get("type") == "room_zone" and "room" in node
+    }
+
+
+def is_navigable(room_code: str) -> bool:
+    return room_code in navigable_rooms()
+
+
+def _run_mission(room_code: str, stream_output: bool = False) -> None:
+    """Exécute la mission de navigation en sous-processus (bloque ce thread,
+    pas l'agent). L'interpréteur est surchargeable via CARTOGRAPHY_PYTHON si le
+    sous-module a ses propres dépendances dans un venv distinct.
+
+    stream_output : si True, la sortie de la mission s'affiche directement dans
+    le terminal (debug CLI) ; sinon elle est capturée et seul un résumé est logué.
     """
-    Placeholder — replace with the real Dijkstra call.
-    Expected signature: takes a room code string (e.g. "B101").
+    python_exe = os.environ.get("CARTOGRAPHY_PYTHON") or sys.executable
+    try:
+        result = subprocess.run(
+            [python_exe, "main.py", room_code],
+            cwd=str(CARTOGRAPHY_DIR),
+            capture_output=not stream_output,
+            text=True,
+        )
+        logger.info(f"[navigation] mission {room_code} terminée (code {result.returncode})")
+        if result.returncode != 0 and not stream_output:
+            logger.error(f"[navigation] échec mission {room_code} : {result.stderr[-500:]}")
+    except Exception as exc:
+        logger.error(f"[navigation] sous-processus impossible pour {room_code} : {exc}")
+
+
+def launch_navigation(room_code: str, stream_output: bool = False) -> bool:
+    """Lance la navigation (fire-and-forget).
+
+    Retourne False si la salle n'est pas sur la carte (rien n'est lancé), True si
+    le sous-processus de mission a démarré. stream_output affiche le déroulé de
+    la mission dans le terminal (debug), au lieu de le capturer.
     """
-    logger.info(f"[navigation] Dijkstra launched → destination: {room_code}")
-    # e.g.: dijkstra_module.navigate_to(room_code)
-
-
-def launch_navigation(room_code: str) -> None:
-    """Fire-and-forget: runs Dijkstra in a background thread."""
+    if not is_navigable(room_code):
+        logger.info(f"[navigation] salle hors carte, non lancée : {room_code}")
+        return False
     thread = threading.Thread(
-        target=_dijkstra_stub,
-        args=(room_code,),
+        target=_run_mission,
+        args=(room_code, stream_output),
         daemon=True,
         name=f"nav-{room_code}",
     )
     thread.start()
-    logger.info(f"[navigation] Thread started for room {room_code}")
+    logger.info(f"[navigation] mission lancée pour la salle {room_code}")
+    return True

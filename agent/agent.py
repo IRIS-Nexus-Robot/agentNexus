@@ -9,7 +9,7 @@ from markdowncleaner import MarkdownCleaner
 from .llm import chat
 from .rag import search as rag_search
 from .database import find_teacher, get_teacher_rooms, get_room_teachers, list_all_teachers
-from .navigation import launch_navigation
+from .navigation import launch_navigation, navigable_rooms
 
 _cleaner = MarkdownCleaner()
 
@@ -113,6 +113,18 @@ TOOLS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_navigable_rooms",
+            "description": (
+                "Liste les salles vers lesquelles le robot peut physiquement se "
+                "déplacer (celles présentes sur sa carte). À utiliser quand on "
+                "demande où le robot peut aller, ou quelles salles il connaît."
+            ),
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
 ]
 
 
@@ -135,7 +147,9 @@ ANNUAIRE_TOOLS = _group(
 )
 # La navigation embarque les outils annuaire nécessaires pour résoudre la salle
 # d'un enseignant avant de déclencher le déplacement (cas « emmène-moi chez X »).
-NAVIGATION_TOOLS = _group("find_teacher", "get_teacher_rooms", "navigate_to")
+NAVIGATION_TOOLS = _group(
+    "find_teacher", "get_teacher_rooms", "navigate_to", "list_navigable_rooms"
+)
 
 
 def _router_tool(name: str, description: str) -> dict:
@@ -157,15 +171,16 @@ ROUTER_TOOLS = [
     ),
     _router_tool(
         "route_annuaire",
-        "Aiguille vers l'annuaire des enseignants et des salles. À choisir pour "
-        "localiser une personne ou une salle, savoir qui occupe une salle, ou "
-        "lister les enseignants — sans déplacer le robot.",
+        "Aiguille vers l'annuaire des enseignants. À choisir pour trouver un "
+        "enseignant et ses coordonnées, savoir dans quelle salle il se trouve, "
+        "ou quel enseignant occupe une salle donnée — sans déplacer le robot.",
     ),
     _router_tool(
         "route_navigation",
-        "Aiguille vers la navigation physique du robot. À choisir UNIQUEMENT quand "
-        "l'utilisateur veut se rendre quelque part : emmène-moi, conduis-moi, "
-        "je veux aller, amène-moi.",
+        "Aiguille vers la navigation du robot. À choisir quand l'utilisateur veut "
+        "se rendre quelque part (emmène-moi, conduis-moi, je veux aller) OU veut "
+        "savoir quelles salles le robot peut atteindre (salles disponibles, "
+        "accessibles, « où peux-tu aller »).",
     ),
 ]
 
@@ -269,6 +284,7 @@ def run(
     history: list[dict] | None = None,
     voice: bool = False,
     verbose: bool = False,
+    nav_stream: bool = False,
 ) -> AgentResult:
     """
     Process a user message and return an AgentResult.
@@ -277,6 +293,8 @@ def run(
     voice: si True, ajoute des consignes pour des réponses adaptées à la
            synthèse vocale (plus courtes, sans markdown).
     verbose: si True, trace le routage et les appels d'outils sur stdout.
+    nav_stream: si True, affiche le déroulé de la mission de navigation
+                (sous-module cartography) dans le terminal.
     """
     system_prompt = SYSTEM_PROMPT + (VOICE_ADDENDUM if voice else TEXT_ADDENDUM)
     messages: list[dict] = [{"role": "system", "content": system_prompt}]
@@ -302,7 +320,16 @@ def run(
             # alors de mémoire → hallucination).
             if name == "route_info":
                 return _rag_payload(user_message)
-            return {"status": "ok"}
+            # Annuaire / navigation : pas de source unique à pré-charger, mais on
+            # rappelle au modèle de passer par les outils du domaine plutôt que de
+            # répondre de mémoire (sinon il invente, ex. fausses URL).
+            return {
+                "status": "ok",
+                "consigne": (
+                    "Réponds en appelant les outils de ce domaine. N'invente rien : "
+                    "si aucun outil ne donne l'information, dis que tu ne l'as pas."
+                ),
+            }
         if name == "search_documents":
             return _rag_payload(args["query"])
         if name == "find_teacher":
@@ -313,12 +340,24 @@ def run(
             return get_room_teachers(args["room_code"])
         if name == "list_all_teachers":
             return list_all_teachers()
+        if name == "list_navigable_rooms":
+            return {"salles_navigables": sorted(navigable_rooms())}
         if name == "navigate_to":
             room = args["room_code"]
-            launch_navigation(room)          # non-blocking
-            navigation_triggered = True
-            destination = room
-            return {"status": "navigation_launched", "destination": room}
+            if launch_navigation(room, stream_output=nav_stream):  # non-blocking
+                navigation_triggered = True
+                destination = room
+                return {"status": "navigation_launched", "destination": room}
+            # Salle absente de la carte du robot : on ne lance rien.
+            return {
+                "status": "salle_hors_carte",
+                "room_code": room,
+                "salles_navigables": sorted(navigable_rooms()),
+                "consigne": (
+                    "Cette salle n'est pas sur la carte du robot : tu ne peux pas "
+                    "l'y conduire. Dis-le clairement et propose les salles accessibles."
+                ),
+            }
         return {"error": f"Outil inconnu : {name}"}
 
     if verbose:

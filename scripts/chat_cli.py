@@ -1,7 +1,9 @@
 """
 Quick CLI for testing the agent locally without starting FastAPI.
-Run: python scripts/chat_cli.py          # normal
-     python scripts/chat_cli.py true     # mode logs : trace le routage et les outils
+Run: python scripts/chat_cli.py            # normal
+     python scripts/chat_cli.py true        # trace agent : routage, outils, résultats
+     python scripts/chat_cli.py carto        # déroulé de la mission de navigation
+     python scripts/chat_cli.py true carto   # les deux
 """
 import sys
 from pathlib import Path
@@ -11,10 +13,14 @@ from agent import agent
 
 
 def main() -> None:
-    verbose = len(sys.argv) > 1 and sys.argv[1].lower() in ("true", "1", "logs")
+    flags = {a.lower() for a in sys.argv[1:]}
+    verbose = bool(flags & {"true", "1", "logs", "verbose"})
+    nav_stream = bool(flags & {"carto", "nav", "navigation"})
     print("AgentNexus — Assistant EPF (tape 'exit' pour quitter)")
     if verbose:
-        print("Mode logs activé : routage, appels d'outils et résultats tracés.")
+        print("Trace agent activée : routage, appels d'outils et résultats.")
+    if nav_stream:
+        print("Logs cartographie activés : déroulé de la mission de navigation.")
     print()
     history: list[dict] = []
     while True:
@@ -26,7 +32,7 @@ def main() -> None:
         if not user_input or user_input.lower() in ("exit", "quit"):
             break
 
-        result = agent.run(user_input, history, verbose=verbose)
+        result = agent.run(user_input, history, verbose=verbose, nav_stream=nav_stream)
         print(f"Agent: {result.response}")
         if result.navigation_triggered:
             print(f"[navigation] → salle {result.destination}")
