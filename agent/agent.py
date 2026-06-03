@@ -197,7 +197,10 @@ _ROUTES = {
 # extraits et admet quand l'info manque.
 _GROUNDING = (
     "Réponds uniquement à partir de ces extraits. Si l'information n'y figure pas, "
-    "dis clairement que tu ne l'as pas — n'invente rien."
+    "dis clairement que tu ne l'as pas — n'invente rien. Ne complète JAMAIS une "
+    "liste de mémoire : si un extrait annonce un nombre d'éléments mais ne les "
+    "détaille pas tous, ne cite que ceux réellement présents et signale que la "
+    "liste fournie est partielle."
 )
 
 

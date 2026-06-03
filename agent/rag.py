@@ -7,9 +7,14 @@ from .llm import embed
 
 CHROMA_DIR = Path(__file__).parent.parent / "data" / "chroma"
 COLLECTION_NAME = "epf_docs"
-CHUNK_SIZE = 200
-CHUNK_OVERLAP = 20
-CHUNK_MAX_CHARS = 1500
+# Découpage en CARACTÈRES (bge-m3 accepte jusqu'à 8192 tokens en entrée, on a
+# donc de la marge). 3000 car ≈ 500 mots : assez de contexte par extrait tout en
+# gardant la recherche précise. Un petit doc curaté comme le catalogue des
+# majeures (~3000 car) tient ainsi d'un seul tenant — sa liste des 10 majeures
+# n'est jamais coupée puis récupérée à moitié (sinon le modèle complète de
+# mémoire → hallucination).
+CHUNK_SIZE = 3000
+CHUNK_OVERLAP = 300
 
 _client: chromadb.ClientAPI | None = None
 _collection: chromadb.Collection | None = None
@@ -47,15 +52,23 @@ def reset_collection() -> None:
 
 
 def _chunk_text(text: str) -> list[str]:
-    words = text.split()
+    """Découpe le texte en fenêtres de CHUNK_SIZE caractères qui se chevauchent
+    de CHUNK_OVERLAP. Les espaces multiples sont normalisés pour ne pas gaspiller
+    la fenêtre en blancs (les PDF en produisent beaucoup)."""
+    text = " ".join(text.split())
+    if not text:
+        return []
+    step = CHUNK_SIZE - CHUNK_OVERLAP
     chunks = []
     start = 0
-    while start < len(words):
-        end = min(start + CHUNK_SIZE, len(words))
-        chunk = " ".join(words[start:end])[:CHUNK_MAX_CHARS]
-        if chunk.strip():
+    while start < len(text):
+        end = start + CHUNK_SIZE
+        chunk = text[start:end].strip()
+        if chunk:
             chunks.append(chunk)
-        start += CHUNK_SIZE - CHUNK_OVERLAP
+        if end >= len(text):
+            break  # ce chunk atteint la fin : pas de croupion redondant via l'overlap
+        start += step
     return chunks
 
 
