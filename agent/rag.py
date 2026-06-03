@@ -72,8 +72,15 @@ def _extract_text(path: Path) -> str:
     return ""
 
 
-def ingest_directory(directory: Path) -> int:
-    """Ingest all supported documents from a directory. Returns chunk count."""
+def ingest_directory(directory: Path, on_progress=None) -> int:
+    """Ingest all supported documents from a directory. Returns chunk count.
+
+    on_progress, si fourni, est appelé pour suivre l'avancement (l'embedding de
+    chaque chunk est un appel réseau lent, l'ingestion peut durer). Signatures :
+      on_progress("start", source, 0, n_chunks)        # début d'un document
+      on_progress("chunk", source, i_courant, n_chunks) # chunk vectorisé
+      on_progress("skip",  source, 0, 0)                # document sans texte
+    """
     collection = _get_collection()
     total = 0
     for path in directory.rglob("*"):
@@ -81,8 +88,12 @@ def ingest_directory(directory: Path) -> int:
             continue
         text = _extract_text(path)
         if not text.strip():
+            if on_progress:
+                on_progress("skip", path.name, 0, 0)
             continue
         chunks = _chunk_text(text)
+        if on_progress:
+            on_progress("start", path.name, 0, len(chunks))
         for i, chunk in enumerate(chunks):
             doc_id = f"{path.stem}_{i}"
             embedding = embed(chunk)
@@ -93,6 +104,8 @@ def ingest_directory(directory: Path) -> int:
                 metadatas=[{"source": path.name}],
             )
             total += 1
+            if on_progress:
+                on_progress("chunk", path.name, i + 1, len(chunks))
     return total
 
 
