@@ -137,6 +137,18 @@ mémoire par le modèle (hallucination).
 On peut aussi ingérer à chaud via l'API (`POST /documents/upload`,
 `POST /documents/ingest`).
 
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+pytest
+```
+
+La suite (`tests/`) ne fait **aucun appel réseau** : Ollama, l'API IRIS et la
+navigation sont mockés. Elle couvre le chunking du RAG, le client de l'API IRIS,
+la logique de navigation, et l'orchestration de l'agent (routage d'intention,
+déclenchement de la navigation, dégradations gracieuses, garde-fou anti-boucle).
+
 ## API
 
 | Méthode & route             | Rôle                                                      |
