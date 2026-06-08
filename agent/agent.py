@@ -4,6 +4,7 @@ then dispatches to RAG (document search), DB (professor/room queries),
 or navigation (Dijkstra trigger).
 """
 import json
+import logging
 from dataclasses import dataclass
 from markdowncleaner import MarkdownCleaner
 from .llm import chat, LLMUnavailable
@@ -12,6 +13,8 @@ from .database import (
     find_teacher, get_teacher_rooms, get_room_teachers, list_all_teachers, IrisAPIError,
 )
 from .navigation import launch_navigation, navigable_rooms
+
+logger = logging.getLogger(__name__)
 
 _cleaner = MarkdownCleaner()
 
@@ -407,6 +410,9 @@ def run(
             # Garde-fou : au-delà de MAX_TOOL_ROUNDS, on force une réponse en texte
             # (outils retirés) pour casser une éventuelle boucle d'appels d'outils.
             if rounds > MAX_TOOL_ROUNDS:
+                logger.warning(
+                    "garde-fou anti-boucle déclenché après %d tours d'outils", rounds - 1
+                )
                 if verbose:
                     _trace(f"garde-fou : {rounds - 1} tours d'outils atteints, réponse forcée")
                 messages.append({"role": "user", "content": _LOOP_GUARD_DIRECTIVE})
@@ -430,6 +436,16 @@ def run(
             })
 
             for tc in response.tool_calls:
+                # Traçabilité (logs serveur, pas seulement le mode verbose CLI) :
+                # un méta-outil route_* révèle l'intention détectée, les autres
+                # sont les outils métier réellement appelés.
+                if tc.function.name in _ROUTES:
+                    logger.info("intention détectée : %s", tc.function.name)
+                else:
+                    logger.info(
+                        "outil appelé : %s(%s)",
+                        tc.function.name, _fmt_args(tc.function.arguments),
+                    )
                 if verbose:
                     _trace(f"appel : {tc.function.name}({_fmt_args(tc.function.arguments)})")
                 try:
@@ -468,8 +484,14 @@ def run(
     except LLMUnavailable:
         # Ollama injoignable : impossible de générer quoi que ce soit. Le robot
         # parle quand même, avec un message de repli clair (roadmap Phase 6).
+        logger.warning("LLM indisponible : réponse de repli renvoyée")
         return AgentResult(response=_LLM_DOWN_MESSAGE)
 
+    logger.info(
+        "issue : navigation=%s%s",
+        navigation_triggered,
+        f", destination={destination}" if navigation_triggered else "",
+    )
     # On renvoie le markdown brut. Le nettoyage pour la voix est appliqué
     # en aval (clean_for_voice), uniquement pour la sortie vocale.
     return AgentResult(

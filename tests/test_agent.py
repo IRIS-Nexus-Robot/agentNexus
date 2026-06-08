@@ -5,6 +5,8 @@ Le LLM est scripté (ScriptedChat) : on contrôle exactement quels outils il
 déclenchement de navigation, et dégradations gracieuses de la Phase 6.
 Aucun appel réseau (Ollama, API IRIS, navigation tous mockés).
 """
+import logging
+
 import pytest
 
 from agent import agent as agent_mod
@@ -103,6 +105,26 @@ def test_llm_injoignable_renvoie_message_de_repli(monkeypatch):
 
     assert result.response == agent_mod._LLM_DOWN_MESSAGE
     assert result.navigation_triggered is False
+
+
+def test_tracabilite_logue_intention_outils_et_issue(monkeypatch, caplog):
+    monkeypatch.setattr(
+        agent_mod, "launch_navigation", lambda room, stream_output=False: "launched"
+    )
+    chat = ScriptedChat(
+        msg_tools(tool_call("route_navigation")),
+        msg_tools(tool_call("navigate_to", room_code="P103")),
+        msg_final("Je vous y conduis."),
+    )
+    monkeypatch.setattr(agent_mod, "chat", chat)
+
+    with caplog.at_level(logging.INFO, logger="agent.agent"):
+        agent_mod.run("Conduis-moi en P103", [])
+
+    messages = "\n".join(r.message for r in caplog.records)
+    assert "intention détectée : route_navigation" in messages
+    assert "outil appelé : navigate_to" in messages
+    assert "navigation=True" in messages
 
 
 def test_garde_fou_anti_boucle_force_une_reponse(monkeypatch):

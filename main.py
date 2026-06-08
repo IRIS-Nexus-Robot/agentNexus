@@ -8,6 +8,13 @@ from agent import agent, llm, session
 from agent import database as iris_api
 from agent.rag import ingest_directory
 
+# Niveau INFO pour faire remonter la traçabilité de l'agent (intention détectée,
+# outils appelés, issue). basicConfig est sans effet si un handler racine existe
+# déjà (ex. configuration de logging d'uvicorn), donc pas de double configuration.
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
 logger = logging.getLogger(__name__)
 
 DOCS_DIR = Path(__file__).parent / "data" / "documents"
