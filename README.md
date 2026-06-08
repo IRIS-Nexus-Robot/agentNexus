@@ -149,6 +149,17 @@ navigation sont mockés. Elle couvre le chunking du RAG, le client de l'API IRIS
 la logique de navigation, et l'orchestration de l'agent (routage d'intention,
 déclenchement de la navigation, dégradations gracieuses, garde-fou anti-boucle).
 
+### Évaluation end-to-end
+
+```bash
+python scripts/eval_e2e.py
+```
+
+Rejoue un jeu de questions de référence sur la **vraie** pile (Ollama + RAG +
+routage réels ; seul l'actionneur de navigation est neutralisé) et affiche un
+tableau PASS/FAIL. Nécessite Ollama lancé et les documents ingérés. Sert aussi
+de **banc A/B entre modèles** : `OLLAMA_CHAT_MODEL=qwen2.5:7b python scripts/eval_e2e.py`.
+
 ## API
 
 | Méthode & route             | Rôle                                                      |
