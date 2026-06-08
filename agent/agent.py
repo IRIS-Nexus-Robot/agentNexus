@@ -5,8 +5,8 @@ or navigation (Dijkstra trigger).
 """
 import json
 import logging
+import re
 from dataclasses import dataclass
-from markdowncleaner import MarkdownCleaner
 from .llm import chat, LLMUnavailable
 from .rag import search as rag_search
 from .database import (
@@ -16,7 +16,26 @@ from .navigation import launch_navigation, navigable_rooms
 
 logger = logging.getLogger(__name__)
 
-_cleaner = MarkdownCleaner()
+# Nettoyage markdown → texte brut pour la synthèse vocale. On retire la syntaxe
+# (gras, titres, listes, liens, code, emoji) en gardant le texte lisible. Une
+# bibliothèque générique (markdowncleaner) élaguait des lignes entières et vidait
+# les phrases courtes : ici tout est explicite et prévisible.
+_CODE_FENCE = re.compile(r"```.*?```", re.DOTALL)
+_INLINE_CODE = re.compile(r"`([^`]*)`")
+_IMAGE = re.compile(r"!\[([^\]]*)\]\([^)]*\)")
+_LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
+_HRULE = re.compile(r"^\s*([-*_])(?:\s*\1){2,}\s*$", re.MULTILINE)
+_HEADER = re.compile(r"^\s{0,3}#{1,6}\s*", re.MULTILINE)
+_BLOCKQUOTE = re.compile(r"^\s{0,3}>\s?", re.MULTILINE)
+_LIST_MARKER = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+", re.MULTILINE)
+_EMPHASIS = re.compile(r"\*\*\*|\*\*|\*|___|__|_")
+# Emoji & symboles décoratifs : lus de travers par la TTS, on les supprime.
+_EMOJI = re.compile(
+    "[\U0001F000-\U0001FAFF\U00002600-\U000027BF\U00002B00-\U00002BFF"
+    "\U0000FE00-\U0000FE0F\U00002190-\U000021FF]"
+)
+_MULTISPACE = re.compile(r"[ \t]+")
+_MULTINEWLINE = re.compile(r"\n{3,}")
 
 
 def clean_for_voice(text: str) -> str:
@@ -25,7 +44,19 @@ def clean_for_voice(text: str) -> str:
     À n'appliquer que pour la sortie vocale : les dashboards web conservent
     le markdown tel quel.
     """
-    return _cleaner.clean_markdown_string(text).strip()
+    text = _CODE_FENCE.sub("", text)
+    text = _IMAGE.sub(r"\1", text)
+    text = _LINK.sub(r"\1", text)
+    text = _INLINE_CODE.sub(r"\1", text)
+    text = _HRULE.sub("", text)
+    text = _HEADER.sub("", text)
+    text = _BLOCKQUOTE.sub("", text)
+    text = _LIST_MARKER.sub("", text)
+    text = _EMPHASIS.sub("", text)
+    text = _EMOJI.sub("", text)
+    text = _MULTISPACE.sub(" ", text)
+    text = _MULTINEWLINE.sub("\n\n", text)
+    return text.strip()
 
 # ── Tool definitions ──────────────────────────────────────────────────────────
 
