@@ -17,6 +17,14 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
     redis_timeout: float = 3.0  # court : la mémoire est optionnelle, on dégrade vite
 
+    # ChromaDB : si chroma_host est défini, l'index vit sur un serveur Chroma
+    # distant (cas du Pi 32-bit : chromadb n'y est pas installable — onnxruntime
+    # n'existe pas en armv7 —, on utilise le paquet léger chromadb-client).
+    # Vide = index local sur disque (data/chroma), comportement historique.
+    chroma_host: str = ""
+    chroma_port: int = 8000
+    chroma_token: str = ""  # jeton Bearer si le serveur distant exige une auth
+
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
 
 

@@ -1,9 +1,9 @@
 from pathlib import Path
 import chromadb
-from chromadb.config import Settings
 import pypdf
 import docx
 from .llm import embed
+from config import settings
 
 CHROMA_DIR = Path(__file__).parent.parent / "data" / "chroma"
 COLLECTION_NAME = "epf_docs"
@@ -20,10 +20,27 @@ _client: chromadb.ClientAPI | None = None
 _collection: chromadb.Collection | None = None
 
 
+def _make_client() -> chromadb.ClientAPI:
+    """Client Chroma : serveur distant si CHROMA_HOST est défini, sinon index
+    local sur disque. Le distant passe par chromadb.HttpClient, seul client
+    disponible dans le paquet allégé chromadb-client (Pi 32-bit, où le paquet
+    complet est ininstallable — sa dépendance onnxruntime n'existe pas en armv7)."""
+    if settings.chroma_host:
+        headers = {}
+        if settings.chroma_token:
+            headers["Authorization"] = f"Bearer {settings.chroma_token}"
+        return chromadb.HttpClient(
+            host=settings.chroma_host,
+            port=settings.chroma_port,
+            headers=headers,
+        )
+    return chromadb.PersistentClient(path=str(CHROMA_DIR))
+
+
 def _get_collection() -> chromadb.Collection:
     global _client, _collection
     if _collection is None:
-        _client = chromadb.PersistentClient(path=str(CHROMA_DIR))
+        _client = _make_client()
         _collection = _client.get_or_create_collection(
             name=COLLECTION_NAME,
             metadata={"hnsw:space": "cosine"},
@@ -39,7 +56,7 @@ def reset_collection() -> None:
     de dimension incompatible dans une collection existante.
     """
     global _client, _collection
-    client = _client or chromadb.PersistentClient(path=str(CHROMA_DIR))
+    client = _client or _make_client()
     try:
         client.delete_collection(COLLECTION_NAME)
     except Exception:
