@@ -12,6 +12,9 @@ class Settings(BaseSettings):
     # plus, l'agent reste bloqué indéfiniment au lieu de dégrader proprement.
     # Généreux car la génération (gros modèle, premier chargement) peut être lente.
     ollama_timeout: float = 60.0
+    # Jeton Bearer si Ollama est derrière un proxy authentifié (VPS distant).
+    # Vide = pas d'en-tête Authorization (Ollama local, sans auth).
+    ollama_token: str = ""
 
     # Redis (mémoire de session partagée entre workers)
     redis_url: str = "redis://localhost:6379/0"
