@@ -15,6 +15,9 @@ class Settings(BaseSettings):
     # Jeton Bearer si Ollama est derrière un proxy authentifié (VPS distant).
     # Vide = pas d'en-tête Authorization (Ollama local, sans auth).
     ollama_token: str = ""
+    # Hôte Ollama. Vide = défaut du paquet ollama (env OLLAMA_HOST ou localhost).
+    # Champ déclaré pour que la valeur du .env soit honorée (CLI comme serveur).
+    ollama_host: str = ""
 
     # Redis (mémoire de session partagée entre workers)
     redis_url: str = "redis://localhost:6379/0"
@@ -28,7 +31,11 @@ class Settings(BaseSettings):
     chroma_port: int = 8000
     chroma_token: str = ""  # jeton Bearer si le serveur distant exige une auth
 
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
+    # extra="ignore" : une clé du .env sans champ correspondant est ignorée plutôt
+    # que de faire planter le démarrage (ex. variables communes à d'autres services).
+    model_config = SettingsConfigDict(
+        env_file=".env", env_file_encoding="utf-8", extra="ignore"
+    )
 
 
 settings = Settings()

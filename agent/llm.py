@@ -11,12 +11,17 @@ EMBED_MODEL = settings.ollama_embed_model
 
 # Client unique avec timeout : sans lui, un Ollama injoignable bloque l'agent
 # indéfiniment au lieu de remonter une erreur qu'on peut dégrader proprement.
-# L'hôte vient de la variable d'env OLLAMA_HOST (lue par le paquet ollama). Si
-# Ollama est derrière un proxy authentifié (VPS), on joint le jeton Bearer.
+# L'hôte vient de settings.ollama_host (issu du .env ou de l'env OLLAMA_HOST) ;
+# vide → défaut du paquet ollama (localhost). Si Ollama est derrière un proxy
+# authentifié (VPS), on joint le jeton Bearer.
 _headers = (
     {"Authorization": f"Bearer {settings.ollama_token}"} if settings.ollama_token else None
 )
-_client = ollama.Client(timeout=settings.ollama_timeout, headers=_headers)
+_client = ollama.Client(
+    host=settings.ollama_host or None,
+    timeout=settings.ollama_timeout,
+    headers=_headers,
+)
 
 # Erreurs réseau / délai dépassé d'Ollama → on les regroupe pour que l'appelant
 # (agent) puisse répondre « je ne peux pas pour l'instant » plutôt que de planter.
