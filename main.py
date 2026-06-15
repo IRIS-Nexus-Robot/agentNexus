@@ -2,6 +2,7 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, UploadFile, File
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 from agent import agent, llm, session
@@ -56,6 +57,18 @@ app = FastAPI(
     description="Agent intelligent pour l'EPF : RAG sur documents + requêtes enseignants/salles + navigation robot",
     version="0.1.0",
     lifespan=lifespan,
+)
+
+# CORS : un front JS local (afficheur de « visage », dashboard) tourne sur un
+# autre port que l'agent et doit pouvoir consommer l'API (dont le flux SSE
+# /states/stream via EventSource). On autorise localhost/127.0.0.1 sur n'importe
+# quel port — pas d'ouverture large. Pas de credentials (l'EventSource n'envoie
+# pas de cookies).
+app.add_middleware(
+    CORSMiddleware,
+    allow_origin_regex=r"https?://(localhost|127\.0\.0\.1)(:\d+)?",
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 

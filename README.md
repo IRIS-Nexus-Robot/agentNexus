@@ -232,6 +232,10 @@ curl http://localhost:8001/states          # {"state": "idle"}
 Un état inconnu renvoie `422`. La propagation est en mémoire (un seul worker
 uvicorn, cas du robot).
 
+> **CORS** : l'API autorise les origines **locales** (`localhost`/`127.0.0.1`,
+> tout port) pour qu'un front JS servi sur un autre port puisse la consommer —
+> notamment le flux SSE via `EventSource`. Aucune origine externe n'est ouverte.
+
 ## Structure du projet
 
 ```
