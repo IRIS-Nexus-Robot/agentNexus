@@ -168,6 +168,9 @@ de **banc A/B entre modèles** : `OLLAMA_CHAT_MODEL=qwen2.5:7b python scripts/ev
 | `POST /documents/upload`    | Envoyer un document et l'indexer immédiatement            |
 | `POST /documents/ingest`    | Ré-indexer tout `data/documents/`                         |
 | `GET  /health`              | État d'Ollama, de l'API IRIS et de Redis (503 si dégradé) |
+| `GET  /states`              | État courant du robot (instantané)                        |
+| `POST /states`              | Pousser un état du robot                                  |
+| `GET  /states/stream`       | Flux SSE des états du robot                               |
 
 ### `POST /chat`
 
@@ -201,6 +204,34 @@ Réponse :
 Quand l'utilisateur demande à être conduit quelque part et que la salle est sur
 la carte, `navigation_triggered` passe à `true` et `destination` indique la salle.
 
+### États du robot (`/states`)
+
+Le robot expose son **état courant** en temps réel pour qui veut l'afficher
+(« visage », dashboard, debug). Cinq états : `idle` (éveillé, au repos),
+`listening` (écoute/transcrit), `thinking` (l'agent réfléchit), `speaking`
+(parle), `sleeping` (en veille, attend le mot d'éveil).
+
+Un client **se branche et écoute** ; le serveur **émet dès qu'un état change**
+(Server-Sent Events). L'agent ne pose lui-même que `thinking` (pendant `/chat`) ;
+les autres sont **poussés par NexustheVoice** via `POST /states`.
+
+```bash
+# Écouter le flux (reçoit l'état courant à la connexion, puis chaque changement)
+curl -N http://localhost:8001/states/stream
+#   event: state
+#   data: {"state": "listening", "ts": 1718...}
+
+# Pousser un état
+curl -X POST http://localhost:8001/states \
+     -H 'Content-Type: application/json' -d '{"state": "speaking"}'
+
+# Instantané
+curl http://localhost:8001/states          # {"state": "idle"}
+```
+
+Un état inconnu renvoie `422`. La propagation est en mémoire (un seul worker
+uvicorn, cas du robot).
+
 ## Structure du projet
 
 ```
@@ -211,6 +242,7 @@ agent/
   database.py     client HTTP de l'API IRIS (enseignants / salles)
   navigation.py   lancement de la mission de navigation (sous-module cartography)
   session.py      mémoire de conversation par session (Redis)
+  states.py       hub des états du robot diffusés en SSE (/states)
 config.py         configuration (variables d'environnement)
 main.py           application FastAPI (endpoints)
 scripts/          ingestion de documents, CLI de test, mise à jour du sous-module

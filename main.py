@@ -2,11 +2,12 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, UploadFile, File
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 from agent import agent, llm, session
 from agent import database as iris_api
 from agent.rag import ingest_directory
+from agent.states import RobotState, hub
 
 # Niveau INFO pour faire remonter la traçabilité de l'agent (intention détectée,
 # outils appelés, issue). basicConfig est sans effet si un handler racine existe
@@ -41,6 +42,10 @@ class ChatResponse(BaseModel):
     destination: str | None = None
 
 
+class StateUpdate(BaseModel):
+    state: RobotState  # l'enum valide l'entrée → 422 automatique sur un état inconnu
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     yield
@@ -59,6 +64,9 @@ async def chat_endpoint(request: ChatRequest) -> ChatResponse:
     # resolve() ne touche pas Redis : on a toujours un session_id à renvoyer,
     # même si la suite échoue.
     session_id = session.resolve(request.session_id)
+    # L'agent réfléchit le temps de cette requête. On revient à `idle` en sortie
+    # (filet pour tout client) ; la voix surcharge aussitôt par `speaking`.
+    hub.publish(RobotState.THINKING)
     try:
         history = session.get_history(session_id)  # dégrade en [] si Redis KO
         result = agent.run(request.message, history, voice=request.voice)
@@ -80,6 +88,8 @@ async def chat_endpoint(request: ChatRequest) -> ChatResponse:
         # la cause réelle et on renvoie un message lisible à voix haute.
         logger.exception("Erreur inattendue dans /chat")
         return ChatResponse(session_id=session_id, response=_FALLBACK_MESSAGE)
+    finally:
+        hub.publish(RobotState.IDLE)
 
 
 @app.post("/documents/ingest")
@@ -127,5 +137,34 @@ async def health() -> JSONResponse:
         content={
             "status": "ok" if overall_ok else "degraded",
             "components": components,
+        },
+    )
+
+
+@app.get("/states")
+async def get_state() -> dict:
+    """État courant du robot (instantané)."""
+    return {"state": hub.current().value}
+
+
+@app.post("/states")
+async def set_state(update: StateUpdate) -> dict:
+    """Pousse un nouvel état du robot. Appelé par NexustheVoice
+    (listening / speaking / idle / sleeping) ; `thinking` est posé par /chat."""
+    hub.publish(update.state)
+    return {"state": hub.current().value}
+
+
+@app.get("/states/stream")
+async def stream_states() -> StreamingResponse:
+    """Flux SSE des états : on reçoit l'état courant à la connexion, puis chaque
+    changement. Exemple : `curl -N http://localhost:8001/states/stream`."""
+    return StreamingResponse(
+        hub.subscribe(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",  # désactive le buffering d'un éventuel proxy nginx
         },
     )
