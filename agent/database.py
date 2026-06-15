@@ -25,6 +25,10 @@ BASE_URL = settings.iris_api_url.rstrip("/")
 TIMEOUT = 10  # secondes
 HEALTH_TIMEOUT = 3  # secondes — court pour ne pas bloquer /health
 
+# Les routes /users, /rooms… sont protégées par une clé d'API (en-tête X-API-Key).
+# Vide = pas d'en-tête (API ouverte ou dev local).
+_HEADERS = {"X-API-Key": settings.iris_api_key} if settings.iris_api_key else None
+
 
 class IrisAPIError(RuntimeError):
     """L'API IRIS est injoignable ou répond en erreur. Cas dégradable, pas un bug."""
@@ -32,7 +36,7 @@ class IrisAPIError(RuntimeError):
 
 def ping() -> None:
     """Vérifie la disponibilité de l'API IRIS. Lève une exception si injoignable."""
-    response = requests.get(f"{BASE_URL}/", timeout=HEALTH_TIMEOUT)
+    response = requests.get(f"{BASE_URL}/", headers=_HEADERS, timeout=HEALTH_TIMEOUT)
     response.raise_for_status()
 
 
@@ -40,7 +44,9 @@ def _get(path: str, params: dict | None = None) -> list | dict:
     """Appel GET vers l'API IRIS. Convertit toute erreur réseau/HTTP en
     IrisAPIError pour que l'agent dégrade proprement au lieu de planter."""
     try:
-        response = requests.get(f"{BASE_URL}{path}", params=params, timeout=TIMEOUT)
+        response = requests.get(
+            f"{BASE_URL}{path}", params=params, headers=_HEADERS, timeout=TIMEOUT
+        )
         response.raise_for_status()
         return response.json()
     except requests.RequestException as exc:

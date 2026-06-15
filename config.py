@@ -4,6 +4,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     # API IRIS (source des données enseignants/salles)
     iris_api_url: str = "http://localhost:8000"
+    # Clé d'API IRIS (en-tête X-API-Key) : les routes /users, /rooms… sont
+    # protégées. Vide = aucun en-tête envoyé (API ouverte ou dev local).
+    iris_api_key: str = ""
 
     # Ollama
     ollama_chat_model: str = "llama3.2"
