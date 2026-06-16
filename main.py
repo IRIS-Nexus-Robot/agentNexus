@@ -9,6 +9,8 @@ from agent import agent, llm, session
 from agent import database as iris_api
 from agent.rag import ingest_directory
 from agent.states import RobotState, hub
+from starlette.concurrency import run_in_threadpool
+
 
 # Niveau INFO pour faire remonter la traçabilité de l'agent (intention détectée,
 # outils appelés, issue). basicConfig est sans effet si un handler racine existe
@@ -74,17 +76,12 @@ app.add_middleware(
 
 @app.post("/chat", response_model=ChatResponse)
 async def chat_endpoint(request: ChatRequest) -> ChatResponse:
-    # resolve() ne touche pas Redis : on a toujours un session_id à renvoyer,
-    # même si la suite échoue.
     session_id = session.resolve(request.session_id)
-    # L'agent réfléchit le temps de cette requête. On revient à `idle` en sortie
-    # (filet pour tout client) ; la voix surcharge aussitôt par `speaking`.
     hub.publish(RobotState.THINKING)
     try:
-        history = session.get_history(session_id)  # dégrade en [] si Redis KO
-        result = agent.run(request.message, history, voice=request.voice)
-        session.record(session_id, request.message, result.response)  # no-op si Redis KO
-        # Markdown conservé pour les dashboards web ; nettoyé pour la voix.
+        history = session.get_history(session_id)
+        result = await run_in_threadpool(agent.run, request.message, history, voice=request.voice)
+        session.record(session_id, request.message, result.response)
         response_text = (
             agent.clean_for_voice(result.response)
             if request.voice
@@ -97,8 +94,6 @@ async def chat_endpoint(request: ChatRequest) -> ChatResponse:
             destination=result.destination,
         )
     except Exception:
-        # Filet de sécurité : jamais de 500 brute vers la chaîne vocale. On loge
-        # la cause réelle et on renvoie un message lisible à voix haute.
         logger.exception("Erreur inattendue dans /chat")
         return ChatResponse(session_id=session_id, response=_FALLBACK_MESSAGE)
     finally:
