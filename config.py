@@ -22,6 +22,16 @@ class Settings(BaseSettings):
     # Champ déclaré pour que la valeur du .env soit honorée (CLI comme serveur).
     ollama_host: str = ""
 
+    # Embeddings cloud (compatible OpenAI /v1/embeddings, ex. SiliconFlow).
+    # Ollama Cloud ne sert PAS de modèles d'embedding ; pour décharger la RAM du
+    # VPS on peut donc déporter uniquement l'embedding vers un fournisseur qui
+    # héberge bge-m3. Vide = embeddings via Ollama (comportement historique).
+    embed_api_url: str = ""   # base OpenAI-compat, ex. https://api.siliconflow.com/v1
+    embed_api_key: str = ""   # clé Bearer du fournisseur d'embeddings
+    # Nom du modèle côté fournisseur (SiliconFlow attend « BAAI/bge-m3 », pas
+    # « bge-m3 »). Vide = on réutilise ollama_embed_model.
+    embed_model: str = ""
+
     # Redis (mémoire de session partagée entre workers)
     redis_url: str = "redis://localhost:6379/0"
     redis_timeout: float = 3.0  # court : la mémoire est optionnelle, on dégrade vite

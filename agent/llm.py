@@ -43,7 +43,26 @@ def chat(messages: list[dict], tools: list[dict] | None = None) -> Any:
     return response.message
 
 
+# Embeddings cloud : si embed_api_url est défini, on déporte UNIQUEMENT
+# l'embedding vers un fournisseur compatible OpenAI (ex. Cloudflare Workers AI),
+# pour décharger la RAM du VPS. Le chat, lui, reste sur Ollama. bge-m3 étant le
+# même modèle des deux côtés, les vecteurs (1024-dim) restent compatibles Chroma.
+_CLOUD_EMBED_MODEL = settings.embed_model or EMBED_MODEL
+
+
 def embed(text: str) -> list[float]:
+    if settings.embed_api_url:
+        try:
+            response = httpx.post(
+                f"{settings.embed_api_url.rstrip('/')}/embeddings",
+                headers={"Authorization": f"Bearer {settings.embed_api_key}"},
+                json={"model": _CLOUD_EMBED_MODEL, "input": text},
+                timeout=settings.ollama_timeout,
+            )
+            response.raise_for_status()
+        except _UNAVAILABLE as exc:
+            raise LLMUnavailable(str(exc)) from exc
+        return response.json()["data"][0]["embedding"]
     try:
         response = _client.embeddings(model=EMBED_MODEL, prompt=text)
     except _UNAVAILABLE as exc:
